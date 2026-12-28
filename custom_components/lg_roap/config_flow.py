@@ -1,4 +1,4 @@
-"""Config flow: the IP address (filled in when discovery finds a device), and a check that it answers."""
+"""Config flow: the IP address (filled in when discovery finds a device), a check that it answers, and options."""
 
 from __future__ import annotations
 
@@ -7,18 +7,29 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.const import CONF_HOST, CONF_NAME
+from homeassistant.core import callback
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 
-from .const import DEFAULT_NAME, DOMAIN
+from .const import CONF_EXTERNAL_SOURCE, DEFAULT_NAME, DOMAIN, NOT_ASSUMED
 from .roap.device import query_once
 from .roap.discovery import discover, probe
+from .roap.state import EXTERNAL_SOURCES, SOURCES
+
+EXTERNAL_OPTIONS = [NOT_ASSUMED, *(source for source in SOURCES if source in EXTERNAL_SOURCES)]
 
 
 class LgRoapConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for LG Blu-ray Home Cinema."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> LgRoapOptionsFlow:
+        """Create the options flow."""
+        return LgRoapOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Handle the step started by the user."""
@@ -51,3 +62,21 @@ class LgRoapConfigFlow(ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+
+class LgRoapOptionsFlow(OptionsFlowWithReload):
+    """Handle the options: which source to assume for an external input."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Show and save the options."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        current = self.config_entry.options.get(CONF_EXTERNAL_SOURCE, NOT_ASSUMED)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_EXTERNAL_SOURCE, default=current): SelectSelector(
+                    SelectSelectorConfig(options=EXTERNAL_OPTIONS, translation_key=CONF_EXTERNAL_SOURCE)
+                )
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)

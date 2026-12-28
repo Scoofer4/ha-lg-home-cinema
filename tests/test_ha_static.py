@@ -8,7 +8,7 @@ import unittest
 from _util import PKG, ROOT
 from roap.device import RoapDevice
 from roap.keys import KEYS
-from roap.state import SOURCES
+from roap.state import EXTERNAL_SOURCES, SOURCES
 
 HA_FILES = ["__init__.py", "config_flow.py", "const.py", "labels.py", "media_player.py"]
 ROAP_FILES = sorted(p.name for p in (PKG / "roap").glob("*.py"))
@@ -87,7 +87,7 @@ class StaticTest(unittest.TestCase):
             for node in ast.walk(tree(PKG / name)):
                 if isinstance(node, ast.Call):
                     keywords = {k.arg: k.value for k in node.keywords}
-                    if "translation_key" not in keywords:
+                    if "translation_domain" not in keywords:  # not an exception
                         continue
                     key = keywords["translation_key"].value
                     used.add(key)
@@ -101,6 +101,13 @@ class StaticTest(unittest.TestCase):
         for language in ("en", "cs"):
             options = translation(language)["selector"]["source"]["options"]
             self.assertEqual(list(options), list(SOURCES), language)
+
+    def test_external_source_options_are_translated(self):
+        expected = ["none", *(source for source in SOURCES if source in EXTERNAL_SOURCES)]
+        for language in ("en", "cs"):
+            texts = translation(language)
+            self.assertEqual(list(texts["selector"]["external_source"]["options"]), expected, language)
+            self.assertIn("external_source", texts["options"]["step"]["init"]["data"])
 
     def test_services_yaml_lists_keys_and_sources(self):
         text = (PKG / "services.yaml").read_text(encoding="utf-8")

@@ -22,6 +22,7 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         # shorter pauses of the source selection (localhost answers at once)
         self.patches = [
             mock.patch.object(selector, "STEP_TIMEOUT", 0.3),
+            mock.patch.object(selector, "ANCHOR_SETTLE", 0.05),
             mock.patch.object(selector, "OPTICAL_SETTLE", 0.05),
             mock.patch.object(selector, "TUNER_SETTLE", 0.05),
             mock.patch.object(selector, "STEP_GAP", 0.05),
@@ -39,7 +40,7 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         for patcher in self.patches:
             patcher.stop()
 
-    async def make(self, view="FM", *, keepalive=0.2, **fake_kwargs):
+    async def make(self, view="FM", *, keepalive=0.2, external_source=None, restored=None, **fake_kwargs):
         fake = FakeLhb(view, **fake_kwargs)
         await fake.start()
         self.fakes.append(fake)
@@ -53,8 +54,10 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
             response_timeout=0.3,
             key_gap=0.0,
             confirm_interval=0.1,
+            external_source=external_source,
         )
         self.devices.append(device)
+        device.restore_source(restored)
         self.calls = 0
 
         def count():
@@ -102,17 +105,31 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         fake, device = await self.make("FM")
         await wait_until(lambda: device.state.available)
         await device.select_source(st.SOURCE_OPTICAL)
-        self.assertEqual(fake.downs(), [KEYS["OPTICAL"]])
-        self.assertEqual((fake.actual, fake.reported), ("OPTICAL", "FM"))  # silent key
+        self.assertEqual(fake.downs(), [KEYS["TUNER"], KEYS["OPTICAL"]])
+        self.assertEqual((fake.actual, fake.reported), ("OPTICAL", "FM"))  # silent keys
         self.assertEqual((device.state.source, device.state.source_certain), (st.SOURCE_OPTICAL, True))
         await asyncio.sleep(0.5)  # periodic checks (the device reports a stale radio) don't change the source
         self.assertEqual(device.state.source, st.SOURCE_OPTICAL)
+
+    async def test_select_optical_when_already_on_it(self):
+        # OPTICAL on the optical input would open the home menu, and that can switch on the TV
+        for tv_on in (True, False):
+            with self.subTest(tv_on=tv_on):
+                fake, device = await self.make("OPTICAL", tv_on=tv_on)
+                views = []
+                device.add_listener(lambda views=views, device=device: views.append(device.state.view))
+                await wait_until(lambda: device.state.available)
+                for _ in range(2):
+                    await device.select_source(st.SOURCE_OPTICAL)
+                    self.assertEqual(fake.actual, "OPTICAL")
+                    self.assertEqual(self._source(device), (st.SOURCE_OPTICAL, True, "external"))
+                self.assertNotIn("home", views)
 
     async def test_select_bluetooth(self):
         fake, device = await self.make("OPTICAL")
         await wait_until(lambda: device.state.available)
         await device.select_source(st.SOURCE_BT)
-        self.assertEqual(fake.downs(), [KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"], KEYS["FUNCTION"]])
+        self.assertEqual(fake.downs(), [KEYS["TUNER"], KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"], KEYS["FUNCTION"]])
         self.assertEqual(fake.view, "BT")
         self.assertEqual((device.state.source, device.state.source_certain), (st.SOURCE_BT, True))
 
@@ -120,7 +137,7 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         fake, device = await self.make("AUX")
         await wait_until(lambda: device.state.available)
         await device.select_source(st.SOURCE_LGSS)
-        self.assertEqual(fake.downs(), [KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"]] + [KEYS["FUNCTION"]] * 2)
+        self.assertEqual(fake.downs(), [KEYS["TUNER"], KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"]] + [KEYS["FUNCTION"]] * 2)
         self.assertEqual(fake.view, "LGSS")
         self.assertEqual(device.state.source, st.SOURCE_LGSS)
 
@@ -131,27 +148,27 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
                 fake, device = await self.make("BT", tv_on=tv_on)
                 await wait_until(lambda: device.state.available)
                 await device.select_source(st.SOURCE_FM)
-                self.assertEqual(fake.downs(), [optical, tuner, tuner])
+                self.assertEqual(fake.downs(), [tuner, optical, tuner, tuner])
                 self.assertEqual(fake.actual, "FM")
                 self.assertEqual(self._source(device), (st.SOURCE_FM, True, "radio"))
-                self.assertEqual(device.state.radio, {})  # the device reports a stale Bluetooth: no made-up frequency
+                await wait_until(lambda: device.state.radio.get("freq") == "88.20")  # TUNER from Bluetooth is reported
                 await device.select_source(st.SOURCE_AUX)
-                self.assertEqual(fake.downs()[3:], [optical, tuner, tuner] + [function] * 3)
+                self.assertEqual(fake.downs()[4:], [tuner, optical, tuner, tuner] + [function] * 3)
                 self.assertEqual(fake.actual, "AUX")
                 self.assertEqual(self._source(device), (st.SOURCE_AUX, True, "external"))
                 await device.select_source(st.SOURCE_OPTICAL)
-                self.assertEqual(fake.downs()[9:], [optical])
+                self.assertEqual(fake.downs()[11:], [tuner, optical])
                 self.assertEqual((fake.actual, fake.reported), ("OPTICAL", "AUX"))
                 self.assertEqual(self._source(device), (st.SOURCE_OPTICAL, True, "external"))
                 self.assertNotIn(47, fake.downs())
                 self.assertNotIn(KEYS["HOME"], fake.downs())
 
     async def test_select_optical_from_home_menu(self):
-        # the device reports OPTICAL from the home menu: an event within SILENT_GUARD doesn't change the source
+        # the device reports TUNER from the home menu: that event doesn't change the source
         fake, device = await self.make("HOME")
         await wait_until(lambda: device.state.view == "home")
         await device.select_source(st.SOURCE_OPTICAL)
-        self.assertEqual((fake.actual, fake.reported), ("OPTICAL", "OPTICAL"))
+        self.assertEqual((fake.actual, fake.reported), ("OPTICAL", "FM"))
         await asyncio.sleep(0.4)
         self.assertEqual(
             (device.state.source, device.state.source_certain, device.state.view), (st.SOURCE_OPTICAL, True, "external")
@@ -163,7 +180,7 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         await wait_until(lambda: device.state.available)
         with self.assertRaises(SelectorError):
             await device.select_source(st.SOURCE_BT)
-        self.assertEqual(fake.downs(), [KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"], KEYS["FUNCTION"]])
+        self.assertEqual(fake.downs(), [KEYS["TUNER"], KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"], KEYS["FUNCTION"]])
         self.assertEqual((device.state.source, device.state.source_certain), (st.SOURCE_UNKNOWN, False))
         self.assertFalse(device._status_stale)
         self.assertEqual((fake.actual, fake.reported), ("FM", "OPTICAL"))  # the device reports an external input
@@ -195,7 +212,7 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         before = self.calls
         with self.assertRaises(ConnectionError):
             await device.select_source(st.SOURCE_BT)
-        self.assertEqual(fake.downs(), [KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"]])
+        self.assertEqual(fake.downs(), [KEYS["TUNER"], KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"]])
         self.assertGreater(self.calls, before)
         device._transport.send = send
         await self._assert_interrupted_selection(fake, device)
@@ -207,7 +224,7 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         await wait_until(lambda: device.state.view == "external")
         with mock.patch.object(selector, "STEP_GAP", 5.0):
             task = asyncio.get_running_loop().create_task(device.select_source(st.SOURCE_AUX))
-            await wait_until(lambda: fake.downs() == [KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"]])
+            await wait_until(lambda: fake.downs() == [KEYS["TUNER"], KEYS["OPTICAL"], KEYS["TUNER"], KEYS["TUNER"]])
             await asyncio.sleep(0.1)  # the selection waits in STEP_GAP before the first FUNCTION
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
@@ -637,10 +654,10 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         # the target is shown as certain, and neither a check nor a late event overwrites it
         o, t, f = KEYS["OPTICAL"], KEYS["TUNER"], KEYS["FUNCTION"]
         cases = (
-            (st.SOURCE_FM, "FM", "radio", [o, t, t]),
-            (st.SOURCE_BT, "BT", "external", [o, t, t, f]),
-            (st.SOURCE_AUX, "AUX", "external", [o, t, t, f, f, f]),
-            (st.SOURCE_OPTICAL, "OPTICAL", "external", [o]),
+            (st.SOURCE_FM, "FM", "radio", [t, o, t, t]),
+            (st.SOURCE_BT, "BT", "external", [t, o, t, t, f]),
+            (st.SOURCE_AUX, "AUX", "external", [t, o, t, t, f, f, f]),
+            (st.SOURCE_OPTICAL, "OPTICAL", "external", [t, o]),
         )
         for source, name, view, keys in cases:
             with self.subTest(source=source, tv_on=tv_on):
@@ -732,10 +749,116 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(fake.diverged)
         self.assertTrue(device._status_stale)
         await device.select_source(st.SOURCE_HOME)
-        self.assertEqual(fake.downs()[3:], [KEYS["HOME"]])
+        self.assertEqual(fake.downs()[4:], [KEYS["HOME"]])
         self.assertFalse(fake.diverged)
         self.assertFalse(device._status_stale)
         self.assertEqual(self._source(device), (st.SOURCE_HOME, True, "home"))
+
+    # --- the assumed source of an external input ----------------------------------
+
+    ASSUMED = (st.SOURCE_OPTICAL, False, "external")
+    NOT_KNOWN = (st.SOURCE_EXTERNAL, False, "external")
+
+    async def test_assumed_after_switching_on(self):
+        fake, device = await self.make("OPTICAL", external_source=st.SOURCE_OPTICAL)
+        await wait_until(lambda: device.state.view == "external")
+        self.assertEqual(self._source(device), self.ASSUMED)
+        fake.send_events()  # the device sends events of its own while it starts
+        await asyncio.sleep(0.4)
+        self.assertEqual(self._source(device), self.ASSUMED)
+
+    async def test_nothing_assumed_without_the_option(self):
+        for option in (None, "none", st.SOURCE_FM, "nonsense"):
+            with self.subTest(option):
+                _, device = await self.make("OPTICAL", external_source=option)
+                await wait_until(lambda: device.state.view == "external")
+                self.assertEqual(self._source(device), self.NOT_KNOWN)
+
+    async def test_assumed_after_the_home_menu(self):
+        with mock.patch.object(device_module, "WAKE_WINDOW", 0.0):
+            fake, device = await self.make("HOME", external_source=st.SOURCE_OPTICAL)
+            await wait_until(lambda: device.state.view == "home")
+            fake.remote_change("OPTICAL")
+            await wait_until(lambda: device.state.view == "external")
+            self.assertEqual(self._source(device), self.ASSUMED)
+
+    async def test_not_assumed_after_a_change_by_the_remote_control(self):
+        with mock.patch.object(device_module, "WAKE_WINDOW", 0.0):
+            fake, device = await self.make("OPTICAL", external_source=st.SOURCE_OPTICAL)
+            await wait_until(lambda: self._source(device) == self.ASSUMED)
+            fake.remote_change("AUX")  # between external inputs
+            await wait_until(lambda: self._source(device) == self.NOT_KNOWN)
+            fake.remote_change("FM")
+            await wait_until(lambda: device.state.view == "radio")
+            fake.remote_change("BT")  # from the radio
+            await wait_until(lambda: self._source(device) == self.NOT_KNOWN)
+
+    async def test_not_assumed_after_a_selection(self):
+        with (
+            mock.patch.object(device_module, "SILENT_GUARD", 0.0),
+            mock.patch.object(device_module, "OWN_ACTION_WINDOW", 0.0),
+        ):
+            fake, device = await self.make("OPTICAL", external_source=st.SOURCE_OPTICAL)
+            await wait_until(lambda: device.state.view == "external")
+            await device.select_source(st.SOURCE_AUX)
+            fake.remote_change("BT")
+            await wait_until(lambda: self._source(device) == self.NOT_KNOWN)
+
+    async def test_not_assumed_after_a_failed_selection(self):
+        fake, device = await self.make(
+            "HOME", keepalive=60.0, function_works=False, external_source=st.SOURCE_OPTICAL
+        )
+        await wait_until(lambda: device.state.view == "home")
+        with self.assertRaises(SelectorError):
+            await device.select_source(st.SOURCE_BT)
+        fake.reported = "OPTICAL"
+        await device._check()
+        self.assertEqual(self._source(device), self.NOT_KNOWN)
+
+    async def test_restored_source_wins_over_the_option(self):
+        _, device = await self.make("BT", external_source=st.SOURCE_OPTICAL, restored=st.SOURCE_BT)
+        await wait_until(lambda: device.state.view == "external")
+        self.assertEqual(self._source(device), (st.SOURCE_BT, False, "external"))
+
+    async def test_source_restored_after_the_first_answer(self):
+        _, device = await self.make("BT", external_source=st.SOURCE_OPTICAL)
+        await wait_until(lambda: self._source(device) == self.ASSUMED)
+        before = self.calls
+        device.restore_source(st.SOURCE_BT)
+        self.assertEqual(self._source(device), (st.SOURCE_BT, False, "external"))
+        self.assertEqual(self.calls, before + 1)
+
+    async def test_restored_radio_with_an_external_report_is_not_known(self):
+        # after a silent key the device can report an external input on FM too
+        _, device = await self.make("OPTICAL", external_source=st.SOURCE_OPTICAL, restored=st.SOURCE_FM)
+        await wait_until(lambda: device.state.view == "external")
+        self.assertEqual(self._source(device), self.NOT_KNOWN)
+
+    async def test_useless_restored_sources_are_ignored(self):
+        for restored in (None, st.SOURCE_HOME, st.SOURCE_EXTERNAL, st.SOURCE_UNKNOWN, "nonsense"):
+            with self.subTest(restored):
+                _, device = await self.make("OPTICAL", external_source=st.SOURCE_OPTICAL, restored=restored)
+                await wait_until(lambda: device.state.view == "external")
+                self.assertEqual(self._source(device), self.ASSUMED)
+
+    async def test_restored_source_does_not_change_a_known_one(self):
+        _, device = await self.make("FM")
+        await wait_until(lambda: device.state.view == "radio")
+        device.restore_source(st.SOURCE_BT)
+        self.assertEqual(self._source(device), (st.SOURCE_FM, True, "radio"))
+
+    async def test_restored_source_is_forgotten_when_off(self):
+        # switched off after the restart, and off already at the start
+        fake, device = await self.make("BT", external_source=st.SOURCE_OPTICAL, restored=st.SOURCE_BT)
+        await wait_until(lambda: device.state.source == st.SOURCE_BT)
+        fake.view = "OFF"
+        await wait_until(lambda: not device.state.available, timeout=3.0)
+        fake.view = "OPTICAL"
+        await wait_until(lambda: self._source(device) == self.ASSUMED)
+        fake, device = await self.make("OFF", external_source=st.SOURCE_OPTICAL, restored=st.SOURCE_BT)
+        await wait_until(lambda: device._restored_source is None)
+        fake.view = "OPTICAL"
+        await wait_until(lambda: self._source(device) == self.ASSUMED)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .const import DOMAIN
+from .const import CONF_EXTERNAL_SOURCE, DOMAIN
 from .roap.device import RoapDevice
 
 PLATFORMS: list[Platform] = [Platform.MEDIA_PLAYER]
@@ -17,7 +17,7 @@ type LgRoapConfigEntry = ConfigEntry[RoapDevice]
 
 async def async_setup_entry(hass: HomeAssistant, entry: LgRoapConfigEntry) -> bool:
     """Set up the device from a config entry."""
-    device = RoapDevice(entry.data[CONF_HOST])
+    device = RoapDevice(entry.data[CONF_HOST], external_source=entry.options.get(CONF_EXTERNAL_SOURCE))
     try:
         await device.start()
     except OSError as err:

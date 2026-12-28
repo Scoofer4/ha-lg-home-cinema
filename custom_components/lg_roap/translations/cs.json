@@ -22,6 +22,20 @@
       "already_configured": "Zařízení už je přidané."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Možnosti",
+        "description": "Přístroj hlásí jen vnější vstup, ne který. Vyberte zdroj, který se má předpokládat po zapnutí přístroje a po odchodu z menu Domů.",
+        "data": {
+          "external_source": "Předpokládaný zdroj"
+        },
+        "data_description": {
+          "external_source": "Např. Optika, když přístroj zapíná počítač připojený optickým kabelem."
+        }
+      }
+    }
+  },
   "exceptions": {
     "cannot_control": {
       "message": "Domácí kino nelze ovládat: {error}"
@@ -45,6 +59,15 @@
         "lg_sound_sync": "LG Sound Sync",
         "aux": "AUX",
         "home_menu": "Domů (menu)"
+      }
+    },
+    "external_source": {
+      "options": {
+        "none": "Nic nepředpokládat",
+        "optical": "Optika",
+        "bluetooth": "Bluetooth",
+        "lg_sound_sync": "LG Sound Sync",
+        "aux": "AUX"
       }
     }
   },

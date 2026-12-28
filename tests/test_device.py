@@ -40,8 +40,10 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
         for patcher in self.patches:
             patcher.stop()
 
-    async def make(self, view="FM", *, keepalive=0.2, external_source=None, restored=None, **fake_kwargs):
+    async def make(self, view="FM", *, keepalive=0.2, external_source=None, restored=None, reported=None, **fake_kwargs):
         fake = FakeLhb(view, **fake_kwargs)
+        if reported is not None:
+            fake.reported = reported
         await fake.start()
         self.fakes.append(fake)
         device = RoapDevice(
@@ -842,10 +844,65 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self._source(device), self.ASSUMED)
 
     async def test_restored_source_does_not_change_a_known_one(self):
-        _, device = await self.make("FM")
-        await wait_until(lambda: device.state.view == "radio")
+        _, device = await self.make("HOME")
+        await wait_until(lambda: device.state.view == "home")
         device.restore_source(st.SOURCE_BT)
+        self.assertEqual(self._source(device), (st.SOURCE_HOME, True, "home"))
+        with mock.patch.object(device_module, "WAKE_WINDOW", 0.0):  # too late: the radio is not an old report
+            _, device = await self.make("FM")
+            await wait_until(lambda: device.state.view == "radio")
+            device.restore_source(st.SOURCE_BT)
+            self.assertEqual(self._source(device), (st.SOURCE_FM, True, "radio"))
+
+    async def test_old_radio_report_does_not_replace_the_restored_source(self):
+        # OPTICAL is silent, so a new connection still gets the radio from before it
+        fake, device = await self.make("OPTICAL", reported="FM", keepalive=0.05, restored=st.SOURCE_OPTICAL)
+        await wait_until(lambda: device.state.view is not None)
+        self.assertEqual(self._source(device), self.ASSUMED)
+        self.assertEqual((device.state.radio, player_state(device.state)), ({}, "on"))
+        with mock.patch.object(device_module, "WAKE_WINDOW", 0.0):  # the periodic check gets it for good
+            asked = len(fake.demands)
+            await wait_until(lambda: len(fake.demands) >= asked + 3)
+            self.assertEqual(self._source(device), self.ASSUMED)
+
+    async def test_old_radio_report_with_the_events_of_a_new_connection(self):
+        with mock.patch.object(device_module, "SILENT_GUARD", 0.0):
+            fake, device = await self.make("OPTICAL", reported="FM", keepalive=60.0, restored=st.SOURCE_OPTICAL)
+            await wait_until(lambda: self._source(device) == self.ASSUMED)
+            asked = len(fake.demands)
+            fake.send_events()
+            await wait_until(lambda: len(fake.demands) > asked)
+            await asyncio.sleep(0.05)
+            self.assertEqual(self._source(device), self.ASSUMED)
+
+    async def test_old_radio_report_before_the_source_is_restored(self):
+        _, device = await self.make("OPTICAL", reported="FM", keepalive=60.0)
+        await wait_until(lambda: device.state.view == "radio")
+        before = self.calls
+        device.restore_source(st.SOURCE_OPTICAL)
+        self.assertEqual(self._source(device), self.ASSUMED)
+        self.assertEqual(self.calls, before + 1)
+
+    async def test_radio_is_certain_when_it_was_the_restored_source(self):
+        _, device = await self.make("FM", external_source=st.SOURCE_OPTICAL, restored=st.SOURCE_FM)
+        await wait_until(lambda: device.state.view == "radio")
         self.assertEqual(self._source(device), (st.SOURCE_FM, True, "radio"))
+
+    async def test_radio_after_the_connection_is_a_real_change(self):
+        with mock.patch.object(device_module, "SILENT_GUARD", 0.0):
+            fake, device = await self.make("OPTICAL", reported="FM", keepalive=60.0, restored=st.SOURCE_OPTICAL)
+            await wait_until(lambda: self._source(device) == self.ASSUMED)
+            with mock.patch.object(device_module, "WAKE_WINDOW", 0.0):
+                fake.remote_change("FM")
+                await wait_until(lambda: self._source(device) == (st.SOURCE_FM, True, "radio"))
+
+    async def test_radio_after_our_source_key_is_a_real_change(self):
+        with mock.patch.object(device_module, "SILENT_GUARD", 0.0):
+            fake, device = await self.make("OPTICAL", reported="FM", keepalive=60.0, restored=st.SOURCE_OPTICAL)
+            await wait_until(lambda: self._source(device) == self.ASSUMED)
+            await device.press("FUNCTION")  # from the optical input to FM
+            await wait_until(lambda: self._source(device) == (st.SOURCE_FM, True, "radio"))
+            self.assertEqual(fake.actual, "FM")
 
     async def test_restored_source_is_forgotten_when_off(self):
         # switched off after the restart, and off already at the start

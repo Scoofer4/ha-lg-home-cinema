@@ -111,11 +111,14 @@ class RoapDevice:
         return self._host
 
     def restore_source(self, source: str | None) -> None:
-        """The last known source from before a restart; used when the device still reports an external input."""
+        """The last known source from before a restart; used while the device can't tell the current one."""
         if source not in SOURCES or source == SOURCE_HOME:
             return
         self._restored_source = source
         state = self.state
+        if state.view == VIEW_RADIO and self._radio_report_is_old():  # the first answer was faster
+            self._hold_restored()
+            return
         if state.view == VIEW_EXTERNAL and not state.source_certain:  # the first answer was faster
             before = state.source
             state.source = SOURCE_EXTERNAL
@@ -173,6 +176,8 @@ class RoapDevice:
             self._last_plain_key = time.monotonic()
         if name not in SOURCE_KEYS or self._selecting:
             self._last_own = time.monotonic()
+        if name in SOURCE_KEYS:
+            self._woke_at = float("-inf")  # from now on, the device is not on the source it started with
         self._transport.send(protocol.encode_key(code, protocol.ACTION_DOWN))
         if name in SILENT_KEYS and self.state.available:
             self._silent_key_sent(name)
@@ -412,6 +417,9 @@ class RoapDevice:
         if self._status_stale:
             self._apply_during_hold(info)
             return
+        if info is not None and info.view == VIEW_RADIO and self._radio_report_is_old():
+            self._hold_restored()
+            return
         before = astuple(self.state)
         view_before, source_before = self.state.view, self.state.source
         own = time.monotonic() - self._last_own < OWN_ACTION_WINDOW
@@ -419,6 +427,30 @@ class RoapDevice:
         if self.state.source == SOURCE_EXTERNAL and source_before != SOURCE_UNKNOWN:  # not after a failed selection
             self._assume_external(view_before)
         if astuple(self.state) != before:
+            self._notify()
+
+    def _radio_report_is_old(self) -> bool:
+        """Whether a radio view is probably from before the silent OPTICAL key (F3 in selector.py).
+
+        A new connection gets the last report of the device. When the source was an external input before the
+        restart of Home Assistant, that report can't be told from a real change to the radio meanwhile.
+        """
+        waking = time.monotonic() - self._woke_at < WAKE_WINDOW
+        return waking and self._restored_source in EXTERNAL_SOURCES
+
+    def _hold_restored(self) -> None:
+        """Keep the restored source, not certain, and ignore the old report until the next event."""
+        state = self.state
+        before = astuple(state)
+        state.view = VIEW_EXTERNAL
+        state.source = self._restored_source
+        state.source_certain = False
+        state.radio = {}
+        state.media = {}
+        state.playback = None
+        self._status_stale = True
+        self._silent_at = time.monotonic()
+        if astuple(state) != before:
             self._notify()
 
     def _assume_external(self, view_before: str | None) -> None:

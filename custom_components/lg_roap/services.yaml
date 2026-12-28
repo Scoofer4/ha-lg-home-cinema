@@ -1,0 +1,76 @@
+send_key:
+  target:
+    entity:
+      integration: lg_roap
+      domain: media_player
+  fields:
+    key:
+      required: true
+      example: VOLUME_UP
+      selector:
+        select:
+          options:
+            - "POWER"
+            - "0"
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+            - "5"
+            - "6"
+            - "7"
+            - "8"
+            - "9"
+            - "UP"
+            - "DOWN"
+            - "LEFT"
+            - "RIGHT"
+            - "ENTER"
+            - "HOME"
+            - "BACK"
+            - "VOLUME_UP"
+            - "VOLUME_DOWN"
+            - "MUTE"
+            - "BLUE"
+            - "GREEN"
+            - "RED"
+            - "YELLOW"
+            - "PLAY"
+            - "PAUSE"
+            - "STOP"
+            - "FAST_FORWARD"
+            - "FAST_BACKWARD"
+            - "SKIP_FORWARD"
+            - "SKIP_BACKWARD"
+            - "REPEAT"
+            - "INFO"
+            - "NEXT"
+            - "PREVIOUS"
+            - "POPUP"
+            - "CLEAR"
+            - "DISC_MENU"
+            - "TUNER"
+            - "OPTICAL"
+            - "3D_SOUND"
+            - "SOUND_EFFECT"
+            - "SPEAKER_LEVEL"
+            - "FUNCTION"
+select_source:
+  target:
+    entity:
+      integration: lg_roap
+      domain: media_player
+  fields:
+    source:
+      required: true
+      example: optical
+      selector:
+        select:
+          translation_key: source
+          options:
+            - "optical"
+            - "fm_radio"
+            - "bluetooth"
+            - "lg_sound_sync"
+            - "aux"
+            - "home_menu"

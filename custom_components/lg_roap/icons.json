@@ -1,0 +1,10 @@
+{
+  "services": {
+    "send_key": {
+      "service": "mdi:remote"
+    },
+    "select_source": {
+      "service": "mdi:import"
+    }
+  }
+}

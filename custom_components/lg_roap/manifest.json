@@ -1,0 +1,14 @@
+{
+  "domain": "lg_roap",
+  "name": "LG Blu-ray Home Cinema",
+  "categories": ["media_entertainment.speakers_audio"],
+  "codeowners": ["@Scoofer4"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "documentation": "https://github.com/Scoofer4/ha-lg-home-cinema",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Scoofer4/ha-lg-home-cinema/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}

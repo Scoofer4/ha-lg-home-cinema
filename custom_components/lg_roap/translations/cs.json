@@ -1,0 +1,73 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "LG Blu-ray domácí kino",
+        "description": "Zapněte domácí kino a zadejte jeho IP adresu.",
+        "data": {
+          "host": "IP adresa",
+          "name": "Název"
+        },
+        "data_description": {
+          "host": "IP adresa domácího kina, např. 192.168.1.50. V routeru jí nastavte pevnou adresu.",
+          "name": "Název zařízení v Home Assistantu."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Domácí kino neodpovídá. Je zapnuté a ve stejné síti?",
+      "invalid_host": "Zadejte adresu IPv4, např. 192.168.1.50."
+    },
+    "abort": {
+      "already_configured": "Zařízení už je přidané."
+    }
+  },
+  "exceptions": {
+    "cannot_control": {
+      "message": "Domácí kino nelze ovládat: {error}"
+    },
+    "cannot_open_udp": {
+      "message": "Spojení UDP nelze otevřít: {error}"
+    },
+    "source_not_selected": {
+      "message": "Zdroj {source} se nepodařilo vybrat: {error}"
+    },
+    "unknown_source": {
+      "message": "Neznámý zdroj: {source}"
+    }
+  },
+  "selector": {
+    "source": {
+      "options": {
+        "optical": "Optika",
+        "fm_radio": "Rádio FM",
+        "bluetooth": "Bluetooth",
+        "lg_sound_sync": "LG Sound Sync",
+        "aux": "AUX",
+        "home_menu": "Domů (menu)"
+      }
+    }
+  },
+  "services": {
+    "send_key": {
+      "name": "Poslat klávesu",
+      "description": "Pošle klávesu dálkového ovladače.",
+      "fields": {
+        "key": {
+          "name": "Klávesa",
+          "description": "Klávesa, která se má poslat, např. VOLUME_UP."
+        }
+      }
+    },
+    "select_source": {
+      "name": "Vybrat zdroj",
+      "description": "Vybere zdroj postupným přepínáním zdrojů přístroje. Může trvat až půl minuty.",
+      "fields": {
+        "source": {
+          "name": "Zdroj",
+          "description": "Zdroj, který se má vybrat."
+        }
+      }
+    }
+  }
+}

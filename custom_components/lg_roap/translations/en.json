@@ -1,0 +1,73 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "LG Blu-ray Home Cinema",
+        "description": "Switch the home cinema on, and enter its IP address.",
+        "data": {
+          "host": "IP address",
+          "name": "Name"
+        },
+        "data_description": {
+          "host": "The IP address of the home cinema, like 192.168.1.50. Give it a fixed address in your router.",
+          "name": "The name of the device in Home Assistant."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The home cinema does not answer. Is it switched on, and in the same network?",
+      "invalid_host": "Enter an IPv4 address, like 192.168.1.50."
+    },
+    "abort": {
+      "already_configured": "The device is already configured."
+    }
+  },
+  "exceptions": {
+    "cannot_control": {
+      "message": "Cannot control the home cinema: {error}"
+    },
+    "cannot_open_udp": {
+      "message": "Cannot open the UDP connection: {error}"
+    },
+    "source_not_selected": {
+      "message": "Could not select {source}: {error}"
+    },
+    "unknown_source": {
+      "message": "Unknown source: {source}"
+    }
+  },
+  "selector": {
+    "source": {
+      "options": {
+        "optical": "Optical",
+        "fm_radio": "FM radio",
+        "bluetooth": "Bluetooth",
+        "lg_sound_sync": "LG Sound Sync",
+        "aux": "AUX",
+        "home_menu": "Home menu"
+      }
+    }
+  },
+  "services": {
+    "send_key": {
+      "name": "Send key",
+      "description": "Sends a key of the remote control.",
+      "fields": {
+        "key": {
+          "name": "Key",
+          "description": "The key to send, like VOLUME_UP."
+        }
+      }
+    },
+    "select_source": {
+      "name": "Select source",
+      "description": "Selects a source by stepping through the sources of the device. This can take up to half a minute.",
+      "fields": {
+        "source": {
+          "name": "Source",
+          "description": "The source to select."
+        }
+      }
+    }
+  }
+}

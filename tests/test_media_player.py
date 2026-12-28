@@ -41,6 +41,26 @@ class _Entity:
         self.written = getattr(self, "written", 0) + 1
 
 
+class _RestoreEntity:
+    """With what was stored before the restart: `stored` = (state, extra data)."""
+
+    stored = None
+
+    async def async_get_last_state(self):
+        return types.SimpleNamespace(state=self.stored[0]) if self.stored else None
+
+    async def async_get_last_extra_data(self):
+        return self.stored[1] if self.stored else None
+
+
+class _RestoredExtraData:
+    def __init__(self, json_dict):
+        self.json_dict = json_dict
+
+    def as_dict(self):
+        return self.json_dict
+
+
 def _module(name, **values):
     module = types.ModuleType(name)
     module.__dict__.update(values)
@@ -72,6 +92,9 @@ def _stand_ins():
         "homeassistant.helpers.entity_platform": _module(
             "homeassistant.helpers.entity_platform", AddConfigEntryEntitiesCallback=object
         ),
+        "homeassistant.helpers.restore_state": _module(
+            "homeassistant.helpers.restore_state", RestoreEntity=_RestoreEntity, RestoredExtraData=_RestoredExtraData
+        ),
         "homeassistant.util": _module("homeassistant.util", dt=mock.MagicMock()),
         "lg_roap": package,
     }
@@ -88,14 +111,16 @@ class EntityTest(unittest.IsolatedAsyncioTestCase):
         cls.st = importlib.import_module("lg_roap.roap.state")
         cls.selector = importlib.import_module("lg_roap.roap.selector")
 
-    async def make(self, language="en", **state):
+    async def make(self, language="en", *, stored=None, **state):
         device = mock.AsyncMock()
         device.host = "192.0.2.169"
         device.add_listener = mock.Mock()
+        device.restore_source = mock.Mock()
         device.state = self.st.DeviceState(available=True, **state)
         entry = types.SimpleNamespace(runtime_data=device, unique_id=None, entry_id="entry", title="Cinema")
         entity = self.module.LgRoapMediaPlayer(entry)
         entity.hass = types.SimpleNamespace(config=types.SimpleNamespace(language=language))
+        entity.stored = stored
         await entity.async_added_to_hass()
         return device, entity
 
@@ -159,6 +184,22 @@ class EntityTest(unittest.IsolatedAsyncioTestCase):
         )
         _, entity = await self.make("en", view="smartShare")
         self.assertEqual(entity.extra_state_attributes["view"], "playback")
+
+    async def test_source_is_stored_and_restored(self):
+        _, entity = await self.make(view="external", source=self.st.SOURCE_BT)
+        extra = entity.extra_restore_state_data
+        self.assertEqual(extra.as_dict(), {"source": self.st.SOURCE_BT})
+        for state in ("on", "playing", "paused"):
+            with self.subTest(state):
+                device, _ = await self.make(stored=(state, extra))
+                device.restore_source.assert_called_once_with(self.st.SOURCE_BT)
+
+    async def test_source_is_not_restored_when_it_was_off(self):
+        extra = _RestoredExtraData({"source": self.st.SOURCE_BT})
+        for stored in (None, ("off", extra), ("unavailable", extra), ("unknown", extra), ("on", None)):
+            with self.subTest(stored):
+                device, _ = await self.make(stored=stored)
+                device.restore_source.assert_not_called()
 
     async def test_off(self):
         device, entity = await self.make("en")

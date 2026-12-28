@@ -2,8 +2,9 @@
 
 `actual` is what the display shows, `reported` is what the device reports in SYNC_STATUS_INFO. The FUNCTION
 cycle depends on the TV. OPTICAL and TUNER switch silently: no event, and the reported state is not updated
-(except OPTICAL from the home menu, and TUNER from Bluetooth). TUNER switches to FM from optical, Bluetooth,
-LG Sound Sync and AUX; from the home menu and ARC it was not verified, and the model takes it as "no change".
+(except OPTICAL from the home menu, and TUNER from Bluetooth and the home menu). OPTICAL on the optical input
+opens the home menu. TUNER switches to FM from optical, Bluetooth, LG Sound Sync, AUX and the home menu; from
+ARC it was not verified, and the model takes it as "no change".
 `pc_signal` (a live signal on the optical input): after a silent key the reported state is off for good
 (`diverged`). SYNC_STATUS_INFO is then FAIL even on FM, and FUNCTION sends 1 event; only HOME (or ARC) repairs it.
 Setting `view` changes both and repairs the report (switch on, switch off, setup by a test).
@@ -128,6 +129,9 @@ class FakeLhb(asyncio.DatagramProtocol):
                 self.view = "OFF"
             return True
         if code == KEYS["OPTICAL"]:
+            if before == "OPTICAL":  # already there: the device opens the home menu
+                self.view = "HOME"
+                return True
             self.actual = "OPTICAL"
             if before == "HOME":  # from the home menu: with an event and an update
                 self.reported = self.actual
@@ -136,7 +140,10 @@ class FakeLhb(asyncio.DatagramProtocol):
         if code == 70:  # TUNER
             if not self.tuner_works:
                 return False
-            if before not in ("HOME", "ARC"):  # not verified from the home menu and ARC: no change
+            if before == "HOME":  # from the home menu: with an event and an update
+                self.view = "FM"
+                return True
+            if before != "ARC":  # not verified from ARC: no change
                 self.actual = "FM"
             if before == "BT":  # from Bluetooth: with an event and an update (a diverged report stays)
                 if not self.diverged:

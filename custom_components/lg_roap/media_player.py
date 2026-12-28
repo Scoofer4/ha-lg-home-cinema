@@ -20,6 +20,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import LgRoapConfigEntry
@@ -66,6 +67,9 @@ STATES = {
     "paused": MediaPlayerState.PAUSED,
 }
 
+# As text, the way they are stored
+ON_STATES = frozenset({"on", "playing", "paused"})
+
 KNOWN_VIEWS = frozenset({VIEW_APP, VIEW_EXTERNAL, VIEW_HOME, VIEW_RADIO})
 
 
@@ -85,7 +89,7 @@ async def async_setup_entry(
     )
 
 
-class LgRoapMediaPlayer(MediaPlayerEntity):
+class LgRoapMediaPlayer(MediaPlayerEntity, RestoreEntity):
     """A home cinema controlled over ROAP."""
 
     _attr_has_entity_name = True
@@ -115,7 +119,16 @@ class LgRoapMediaPlayer(MediaPlayerEntity):
         self._labels = source_labels(language)
         self._decimal = decimal_separator(language)
         self._attr_source_list = [self._labels[source] for source in SOURCES]
+        last_state = await self.async_get_last_state()
+        last_extra = await self.async_get_last_extra_data()
+        if last_extra is not None and last_state is not None and last_state.state in ON_STATES:
+            self._device.restore_source(last_extra.as_dict().get(ATTR_SOURCE))
         self.async_on_remove(self._device.add_listener(self._handle_update))
+
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Keep the source over a restart, because the device does not name an external input."""
+        return RestoredExtraData({ATTR_SOURCE: self._device.state.source})
 
     @callback
     def _handle_update(self) -> None:

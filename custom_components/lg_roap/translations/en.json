@@ -22,6 +22,20 @@
       "already_configured": "The device is already configured."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "description": "The device only reports an external input, not which one. Pick the source to assume after the device switches on, and after it leaves the home menu.",
+        "data": {
+          "external_source": "Assumed source"
+        },
+        "data_description": {
+          "external_source": "For example Optical, when a computer on the optical cable switches the device on."
+        }
+      }
+    }
+  },
   "exceptions": {
     "cannot_control": {
       "message": "Cannot control the home cinema: {error}"
@@ -45,6 +59,15 @@
         "lg_sound_sync": "LG Sound Sync",
         "aux": "AUX",
         "home_menu": "Home menu"
+      }
+    },
+    "external_source": {
+      "options": {
+        "none": "Don't assume a source",
+        "optical": "Optical",
+        "bluetooth": "Bluetooth",
+        "lg_sound_sync": "LG Sound Sync",
+        "aux": "AUX"
       }
     }
   },

@@ -11,8 +11,8 @@ from roap.sync_xml import SyncInfo
 # Model of the device (verified on an LHB755, the display is the truth; TV on and off).
 CYCLE_TV_ON = ["FM", "BT", "LGSS", "AUX", "HOME"]
 CYCLE_TV_OFF = ["FM", "BT", "LGSS", "AUX", "HOME", "OPTICAL"]
-# TUNER from the home menu and ARC is not verified: the model takes it as "no change".
-TUNER_UNVERIFIED = frozenset({"HOME", "ARC"})
+# TUNER from ARC is not verified: the model takes it as "no change".
+TUNER_UNVERIFIED = frozenset({"ARC"})
 STARTS = ["OPTICAL", "FM", "BT", "LGSS", "AUX", "HOME", "ARC"]
 TARGETS = {
     st.SOURCE_OPTICAL: "OPTICAL",
@@ -25,9 +25,10 @@ TARGETS = {
 NON_HOME_TARGETS = (st.SOURCE_OPTICAL, st.SOURCE_FM, st.SOURCE_BT, st.SOURCE_LGSS, st.SOURCE_AUX)
 FM_BASED_TARGETS = (st.SOURCE_FM, st.SOURCE_BT, st.SOURCE_LGSS, st.SOURCE_AUX)
 STEP_TARGETS = (st.SOURCE_BT, st.SOURCE_LGSS, st.SOURCE_AUX)
-FM_KEYS = ["OPTICAL", "TUNER", "TUNER"]
+OPTICAL_KEYS = ["TUNER", "OPTICAL"]
+FM_KEYS = OPTICAL_KEYS + ["TUNER", "TUNER"]
 EXPECTED_KEYS = {
-    st.SOURCE_OPTICAL: ["OPTICAL"],
+    st.SOURCE_OPTICAL: OPTICAL_KEYS,
     st.SOURCE_FM: FM_KEYS,
     st.SOURCE_BT: FM_KEYS + ["FUNCTION"],
     st.SOURCE_LGSS: FM_KEYS + ["FUNCTION"] * 2,
@@ -35,14 +36,14 @@ EXPECTED_KEYS = {
     st.SOURCE_HOME: ["HOME"],
 }
 # Exact sequences of key presses, pauses, waits and queries with the real constants.
-FM_LOG = [
-    ("press", "OPTICAL"), ("sleep", 2.0),
+OPTICAL_LOG = [("press", "TUNER"), ("sleep", 2.5), ("press", "OPTICAL"), ("sleep", 2.0)]
+FM_LOG = OPTICAL_LOG + [
     ("press", "TUNER"), ("sleep", 1.5),
     ("press", "TUNER"), ("sleep", 1.5),
 ]
 STEP_LOG = [("sleep", 1.0), ("press", "FUNCTION"), ("wait", 3.0)]
 EXPECTED_LOG = {
-    st.SOURCE_OPTICAL: [("press", "OPTICAL"), ("sleep", 2.0)],
+    st.SOURCE_OPTICAL: OPTICAL_LOG,
     st.SOURCE_FM: FM_LOG,
     st.SOURCE_BT: FM_LOG + STEP_LOG,
     st.SOURCE_LGSS: FM_LOG + STEP_LOG * 2,
@@ -89,11 +90,11 @@ class FakeIO:
     """Model of the device in the virtual time of CLOCK (no network).
 
     `actual` is what the display shows, `reported` is what the device reports in SYNC_STATUS_INFO.
-    OPTICAL switches to optical from everywhere. TUNER switches to FM from optical, FM, Bluetooth, LG Sound Sync
-    and AUX; no change from the home menu and ARC (not verified). FUNCTION goes round the cycle (it depends on
+    OPTICAL switches to optical, but on the optical input it opens the home menu (`menu_opened`). TUNER switches
+    to FM from everywhere except ARC (not verified, no change). FUNCTION goes round the cycle (it depends on
     the TV), and from optical to FM. HOME opens the menu, which loads `home_load` seconds after the key press.
     Events: FUNCTION and HOME always (`event_at` seconds after the key press), with an updated report; OPTICAL only
-    from the home menu, TUNER only from Bluetooth. Else the key is silent: the report stays stale until an event.
+    from the home menu and on the optical input, TUNER only from Bluetooth and the home menu. Else the key is silent: the report stays stale until an event.
     `pc_signal`: after a silent key the report is off for good (`diverged`): a query returns FAIL (external input)
     even on FM, and FUNCTION still sends an event; only HOME repairs it (or ARC: the start "ARC" is not diverged).
     Faults: `lose_optical`, `lose_tuner`, `lose_function` = which key presses (from 1) get lost in the network;
@@ -117,6 +118,7 @@ class FakeIO:
             "FUNCTION": frozenset(lose_function),
         }
         self.counts = {}
+        self.menu_opened = False  # by a key other than HOME
         self.pressed = []
         self.wait_timeouts = []
         self.queries = 0
@@ -147,22 +149,29 @@ class FakeIO:
             return  # lost in the network: the device didn't get it
         before = self.actual
         if name == "OPTICAL":
-            self.actual = "OPTICAL"
-            self._after_key(event=before == "HOME")  # from the home menu with an event
+            if before == "OPTICAL":  # already there: the device opens the home menu
+                self.menu_opened = True
+                self._open_menu()
+            else:
+                self.actual = "OPTICAL"
+                self._after_key(event=before == "HOME")  # from the home menu with an event
         elif name == "TUNER":
             if before not in TUNER_UNVERIFIED:
                 self.actual = "FM"
-            self._after_key(event=before == "BT")  # from Bluetooth with an event
+            self._after_key(event=before in ("BT", "HOME"))  # from Bluetooth and the home menu with an event
         elif name == "FUNCTION":
             cycle = CYCLE_TV_ON if self.tv_on else CYCLE_TV_OFF
             self.actual = cycle[(cycle.index(before) + 1) % len(cycle)] if before in cycle else "FM"
             self._after_key(event=True)
         elif name == "HOME":
-            self._before_menu = "FAIL" if self.diverged else self.reported
-            self.diverged = False  # the home menu repairs the report
-            self.actual = "HOME"
-            self._menu_at = CLOCK.t + self.home_load
-            self._after_key(event=True)
+            self._open_menu()
+
+    def _open_menu(self):
+        self._before_menu = "FAIL" if self.diverged else self.reported
+        self.diverged = False  # the home menu repairs the report
+        self.actual = "HOME"
+        self._menu_at = CLOCK.t + self.home_load
+        self._after_key(event=True)
 
     async def wait_view_change(self, timeout):
         self.wait_timeouts.append(timeout)
@@ -214,6 +223,7 @@ class SelectorTest(unittest.IsolatedAsyncioTestCase):
     # --- constants --------------------------------------------------------------
 
     def test_constants(self):
+        self.assertEqual(selector.ANCHOR_SETTLE, 2.5)
         self.assertEqual(selector.OPTICAL_SETTLE, 2.0)
         self.assertEqual(selector.TUNER_SETTLE, 1.5)
         self.assertEqual(selector.STEP_GAP, 1.0)
@@ -232,7 +242,7 @@ class SelectorTest(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(key="OPTICAL", start=start, tv_on=tv_on):
                     io = FakeIO(start, tv_on=tv_on)
                     await io.press("OPTICAL")
-                    self.assertEqual(io.actual, "OPTICAL")
+                    self.assertEqual(io.actual, "HOME" if start == "OPTICAL" else "OPTICAL")
                 with self.subTest(key="TUNER", start=start, tv_on=tv_on):
                     io = FakeIO(start, tv_on=tv_on)
                     await io.press("TUNER")
@@ -294,6 +304,19 @@ class SelectorTest(unittest.IsolatedAsyncioTestCase):
                                 self.assertIsNone(info)
                                 self.assertEqual(io.queries, 0)
 
+    async def test_no_selection_opens_the_home_menu(self):
+        # a real error: OPTICAL on the optical input opened the home menu, and that switched on the TV
+        for source in NON_HOME_TARGETS:
+            for start in STARTS:
+                for tv_on in (True, False):
+                    for pc_signal in (False, True):
+                        with self.subTest(source=source, start=start, tv_on=tv_on, pc_signal=pc_signal):
+                            io = FakeIO(start, tv_on=tv_on, pc_signal=pc_signal)
+                            for _ in range(2):  # the second time from the target itself
+                                await select_source(io, source)
+                                self.assertFalse(io.menu_opened)
+                                self.assertEqual(io.actual, TARGETS[source])
+
     async def test_pc_signal_reaches_target(self):
         # a real error: with a signal on the optical input the device reports FAIL for good after a silent key;
         # selecting FM, Bluetooth, LG Sound Sync and AUX must still end on the target
@@ -313,7 +336,7 @@ class SelectorTest(unittest.IsolatedAsyncioTestCase):
         # duration of a selection (README) without key_gap: pauses from the constants, event after 0.74 s
         # and 0.4 s of silence after each FUNCTION
         expected = {
-            st.SOURCE_OPTICAL: 2.0, st.SOURCE_FM: 5.0, st.SOURCE_BT: 7.14, st.SOURCE_LGSS: 9.28, st.SOURCE_AUX: 11.42,
+            st.SOURCE_OPTICAL: 4.5, st.SOURCE_FM: 7.5, st.SOURCE_BT: 9.64, st.SOURCE_LGSS: 11.78, st.SOURCE_AUX: 13.92,
         }
         for source, duration in expected.items():
             with self.subTest(source):
@@ -342,8 +365,11 @@ class SelectorTest(unittest.IsolatedAsyncioTestCase):
         # known limitation (README): a silent key lost in the network is not noticed
         io = FakeIO("AUX", lose_optical={1})
         self.assertIsNone(await select_source(io, st.SOURCE_OPTICAL))
-        self.assertEqual(io.actual, "AUX")
-        io = FakeIO("AUX", lose_tuner={1, 2})
+        self.assertEqual(io.actual, "FM")
+        io = FakeIO("OPTICAL", lose_tuner={1})
+        self.assertIsNone(await select_source(io, st.SOURCE_OPTICAL))
+        self.assertEqual(io.actual, "HOME")
+        io = FakeIO("AUX", lose_tuner={1, 2, 3})
         self.assertIsNone(await select_source(io, st.SOURCE_FM))
         self.assertEqual(io.actual, "OPTICAL")
 
@@ -362,8 +388,8 @@ class SelectorTest(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(io.pressed, EXPECTED_KEYS[source])
 
     async def test_lost_one_tuner_other_corrects(self):
-        # lost first (or second) TUNER: the other one switches from optical to FM, TUNER on FM does nothing
-        for lost in ({1}, {2}):
+        # one lost TUNER: another one switches to FM, TUNER on FM does nothing
+        for lost in ({1}, {2}, {3}):
             for source in FM_BASED_TARGETS:
                 for start in STARTS:
                     for tv_on in (True, False):
@@ -403,9 +429,9 @@ class SelectorTest(unittest.IsolatedAsyncioTestCase):
     async def test_home_and_input_never_pressed(self):
         # HOME only for the home menu (it can switch the TV on), INPUT never: the whole matrix, with faults
         faults = (
-            {}, {"lose_optical": {1}}, {"lose_tuner": {1}}, {"lose_tuner": {1, 2}}, {"lose_function": {1}},
+            {}, {"lose_optical": {1}}, {"lose_tuner": {1}}, {"lose_tuner": {1, 2, 3}}, {"lose_function": {1}},
             {"lose_function": {2}}, {"lose_function": {3}}, {"events": False}, {"responsive": False},
-            {"lose_optical": {1}, "lose_tuner": {1, 2}}, {"home_load": 99.0},
+            {"lose_optical": {1}, "lose_tuner": {1, 2, 3}}, {"home_load": 99.0},
         )
         for source in st.SOURCES:
             for start in STARTS:
@@ -488,7 +514,7 @@ class SelectorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(io.wait_timeouts, [selector.STEP_TIMEOUT])
 
     async def test_zero_constants_never_loop_forever(self):
-        base = dict(OPTICAL_SETTLE=0, TUNER_SETTLE=0, STEP_GAP=0)
+        base = dict(ANCHOR_SETTLE=0, OPTICAL_SETTLE=0, TUNER_SETTLE=0, STEP_GAP=0)
         cases = (
             dict(base, STEP_TIMEOUT=0, HOME_TIMEOUT=12.0),
             dict(base, STEP_TIMEOUT=-1.0, HOME_TIMEOUT=12.0),

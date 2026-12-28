@@ -25,6 +25,7 @@ SOURCES: tuple[str, ...] = (
     SOURCE_AUX,
     SOURCE_HOME,
 )
+# The device reports all of these only as "an external input".
 EXTERNAL_SOURCES: frozenset[str] = frozenset({SOURCE_OPTICAL, SOURCE_BT, SOURCE_LGSS, SOURCE_AUX})
 
 VIEW_HOME = "home"

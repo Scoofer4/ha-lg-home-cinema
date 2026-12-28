@@ -47,8 +47,12 @@ A media player entity with:
 | Attribute | Meaning |
 |---|---|
 | `view` | What the device shows: `home`, `radio`, `external`, `app` or `playback` |
-| `source_certain` | `false` when the device only reports "an external input" |
+| `source_certain` | `false` when the device only reports "an external input", also when a source is assumed |
 | `sample_rate` | Sample rate of the audio signal in Hz |
+
+### Options
+
+The device only reports "an external input", not which one. Under **Settings > Devices & services > LG Blu-ray Home Cinema > Configure** you can pick the source to assume after the device switches on, and after it leaves the home menu. For example Optical, when a computer on the optical cable switches the device on. After a restart of Home Assistant, the last known source is used if the device still reports an external input.
 
 ### Actions
 
@@ -76,8 +80,9 @@ data:
 
 - **No power on.** The device leaves the network in standby. Use an infrared remote or HDMI-CEC.
 - **No volume level.** The device doesn't report its volume, so only volume up and down are available. Mute is an assumption: it can be wrong after you use the original remote.
-- **Selecting a source takes a few seconds.** The device has no direct command for most sources, so the integration steps through them: about 2 s for Optical, 5 s for FM radio, and 7 to 12 s for Bluetooth, LG Sound Sync and AUX. You hear the sources in between.
+- **Selecting a source takes a few seconds.** The device has no direct command for most sources, so the integration steps through them: about 5 s for Optical, 8 s for FM radio, and 10 to 14 s for Bluetooth, LG Sound Sync and AUX. You hear the sources in between; selecting Optical starts with the radio, also when Optical is already on.
 - **The result of a selection is not verified**, except for the Home menu. The device doesn't say which external input is active. If a key press gets lost, Home Assistant shows the wrong source until the next selection.
+- **The OPTICAL key opens the Home menu when the optical input is already on.** Selecting a source avoids this, but `lg_roap.send_key` with `OPTICAL` does not.
 - **The Home menu can switch on a TV** that is connected over HDMI-CEC.
 - **The INPUT key is left out on purpose.** On the tested device it switched the device off.
 

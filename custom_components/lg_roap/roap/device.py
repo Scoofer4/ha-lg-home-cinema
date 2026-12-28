@@ -15,7 +15,9 @@ from .protocol import DecodeError, DemandResponse, Event
 from .selector import SelectorError
 from .selector import select_source as _select_source
 from .state import (
+    EXTERNAL_SOURCES,
     RADIO_KEYS,
+    SOURCE_EXTERNAL,
     SOURCE_FM,
     SOURCE_HOME,
     SOURCE_OPTICAL,
@@ -40,6 +42,9 @@ SETTLE_LIMIT = 3.0
 # previous action and does not end the stale state. Neither does an event within OWN_ACTION_WINDOW after our
 # own key that leaves the source alone (like volume).
 SILENT_GUARD = 1.0
+# After the device switches on (or we connect), it sends events of its own; an external input reported within
+# WAKE_WINDOW seconds is the one it started with.
+WAKE_WINDOW = 30.0
 _NO_ANSWER = object()
 _KNOWN_VIEWS = frozenset({VIEW_HOME, VIEW_RADIO, VIEW_APP})
 
@@ -60,6 +65,7 @@ class RoapDevice:
         key_gap: float = 0.05,
         missed_limit: int = 2,
         confirm_interval: float = 2.0,
+        external_source: str | None = None,
     ) -> None:
         self._host = host
         self.state = DeviceState()
@@ -90,6 +96,11 @@ class RoapDevice:
         # Our last key that leaves the source alone (not in SOURCE_KEYS): an event within
         # OWN_ACTION_WINDOW after it belongs to it, and does not end the stale state.
         self._last_plain_key = float("-inf")
+        # The source we assume for an external input that nobody selected (the device does not name it), and
+        # the last known source from before a restart of Home Assistant; see _assume_external.
+        self._external_source = external_source if external_source in EXTERNAL_SOURCES else None
+        self._restored_source: str | None = None
+        self._woke_at = float("-inf")
         self._missed_checks = 0
         self._power_task: asyncio.Task[None] | None = None
         self._started = False
@@ -98,6 +109,19 @@ class RoapDevice:
     @property
     def host(self) -> str:
         return self._host
+
+    def restore_source(self, source: str | None) -> None:
+        """The last known source from before a restart; used when the device still reports an external input."""
+        if source not in SOURCES or source == SOURCE_HOME:
+            return
+        self._restored_source = source
+        state = self.state
+        if state.view == VIEW_EXTERNAL and not state.source_certain:  # the first answer was faster
+            before = state.source
+            state.source = SOURCE_EXTERNAL
+            self._assume_external(None)
+            if state.source != before:
+                self._notify()
 
     # --- life cycle ---------------------------------------------------------
 
@@ -188,6 +212,7 @@ class RoapDevice:
             raise SelectorError("the device is off")
         async with self._select_lock:
             self._selecting = True
+            self._woke_at = float("-inf")  # from now on, the device is not on the source it started with
             if self._refresh_handle is not None:
                 self._refresh_handle.cancel()
                 self._refresh_handle = None
@@ -274,6 +299,7 @@ class RoapDevice:
             return
         self.state.available = True
         self._status_stale = False
+        self._woke_at = time.monotonic()
         _LOGGER.info("LG ROAP %s is on", self.host)
         self._send_quiet(protocol.encode_demand(protocol.DEMAND_SP_INFO))
         self._notify()
@@ -365,6 +391,7 @@ class RoapDevice:
                 self._apply(info, event_driven=False)
             return
         if not self.state.available:
+            self._restored_source = None  # it was switched off in the meantime
             return
         self._missed_checks += 1
         if self._missed_checks >= self._missed_limit:
@@ -386,10 +413,30 @@ class RoapDevice:
             self._apply_during_hold(info)
             return
         before = astuple(self.state)
+        view_before, source_before = self.state.view, self.state.source
         own = time.monotonic() - self._last_own < OWN_ACTION_WINDOW
         apply_sync(self.state, info, own_action=own, event_driven=event_driven)
+        if self.state.source == SOURCE_EXTERNAL and source_before != SOURCE_UNKNOWN:  # not after a failed selection
+            self._assume_external(view_before)
         if astuple(self.state) != before:
             self._notify()
+
+    def _assume_external(self, view_before: str | None) -> None:
+        """Assume the source of an external input; it stays marked as not certain.
+
+        Only after switching on or connecting, and from the home menu. After FUNCTION on the remote control
+        the input is another one, so there we don't guess.
+        """
+        waking = time.monotonic() - self._woke_at < WAKE_WINDOW
+        if not waking and view_before not in (None, VIEW_HOME):
+            return
+        source = self._external_source
+        if waking and self._restored_source is not None:
+            # FM reported as an external input: the report is wrong (F2), and we can't tell what is on
+            source = self._restored_source if self._restored_source in EXTERNAL_SOURCES else None
+        if source is not None:
+            self.state.source = source
+            self.state.source_certain = False
 
     def _apply_during_hold(self, info: SyncInfo | None) -> None:
         """During hold the source stays; on FM a radio view only adds the details of the radio."""
@@ -434,6 +481,7 @@ class RoapDevice:
     def _set_off(self) -> None:
         self._missed_checks = 0
         self._status_stale = False
+        self._restored_source = None
         if not self.state.available:
             return
         self.state.reset()
